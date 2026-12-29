@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>たからさがしバトル</title>
+<meta name="claude:search" content="宝探しを舞台にした横画面向けの算数カードバトルゲーム。敵の連撃パワーを暗算し、全力攻撃・防御反撃・見切りから選ぶ。ライバルより少ない手数で5戦を勝ち抜く、ドット文字のレトロな見た目。">
+<link href="https://fonts.googleapis.com/css2?family=DotGothic16&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#e9d3a1;--panel:#fbf0d2;--ink:#3a2314;--hp:#2e9e5b;--foe:#d2463a;--gold:#f2b32c}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#1b1a38;--panel:#3a2c24;--ink:#f6e3b4}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#1b1a38;--panel:#3a2c24;--ink:#f6e3b4}
+:root{box-sizing:border-box;padding:env(safe-area-inset-top,0) env(safe-area-inset-right,0) env(safe-area-inset-bottom,0) env(safe-area-inset-left,0)}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font-family:'DotGothic16',monospace}
+#app{height:100%;max-width:900px;margin:auto;padding:8px;display:flex;flex-direction:column;gap:6px}
+.box{background:var(--panel);border:3px solid var(--ink);border-radius:6px}
+#map{position:relative;height:44px;flex:none;margin-right:2px}
+#map span{position:absolute;font-size:18px;transition:left .5s;white-space:nowrap}
+#me{top:0}#rv{top:19px}#goal{right:6px;top:8px}
+#field{position:relative;flex:1;display:flex;align-items:flex-end;justify-content:space-between;padding:4px 4%;min-height:0;overflow:hidden;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 200' preserveAspectRatio='none'%3E%3Crect width='400' height='200' fill='%23f3a65a'/%3E%3Ccircle cx='200' cy='75' r='28' fill='%23ffe08a'/%3E%3Cpath d='M40 160L130 55L220 160Z' fill='%23b9713d'/%3E%3Cpath d='M130 55L220 160H160Z' fill='%238f5230'/%3E%3Cpath d='M230 160L295 90L360 160Z' fill='%23a86437'/%3E%3Crect y='155' width='400' height='45' fill='%23dfb063'/%3E%3C/svg%3E") center/100% 100%}
+.unit>div:not(.bar){background:var(--panel);border-radius:4px;padding:0 4px;display:inline-block}
+.unit>.bar{background:var(--panel)}
+.unit{text-align:center;min-width:120px}
+.face{display:block;height:clamp(40px,22vh,150px)}
+#map svg{width:22px;height:19px;vertical-align:middle;stroke:#2b1a10;stroke-width:3;margin-right:2px}
+@media(max-height:500px){#app{padding:4px;gap:3px}.atk{font-size:13px}.unit{font-size:13px;line-height:1.2}.bar{height:9px;margin:1px auto}button{font-size:14px;padding:3px}button small{font-size:10px}#msg{font-size:13px}}
+.face svg{height:100%;max-width:100%;stroke:#2b1a10;stroke-width:2;stroke-linejoin:round}
+.bar{height:12px;border:2px solid var(--ink);width:110px;margin:2px auto}
+.bar i{display:block;height:100%;background:var(--hp);transition:width .4s}
+.foe .bar i{background:var(--foe)}
+.atk{background:var(--foe);color:#fff;padding:2px 6px;border-radius:4px;font-size:clamp(13px,4.2vh,19px);display:inline-block}
+#foes{display:flex;gap:10px}
+#msg{text-align:center;flex:none;min-height:1.5em;font-size:16px}
+#cards{display:flex;gap:8px;flex:none}
+button{flex:1;font:inherit;color:var(--ink);background:var(--panel);border:3px solid var(--ink);border-radius:8px;padding:6px;font-size:18px;cursor:pointer}
+button small{display:block;font-size:12px}
+button:disabled{opacity:.35}
+button:focus-visible{outline:4px solid var(--gold)}
+#whip{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden}
+#whip path{fill:none;stroke:#5a2d0c;stroke-width:5;stroke-linecap:round;stroke-dasharray:1;animation:lash .65s forwards}
+#whip text{font-size:26px;fill:#fff;stroke:#c8392f;stroke-width:5;paint-order:stroke;text-anchor:middle;opacity:0;animation:pop .45s .22s}
+@keyframes lash{0%{stroke-dashoffset:1}35%,75%{stroke-dashoffset:0;opacity:1}100%{stroke-dashoffset:0;opacity:0}}
+@keyframes pop{15%,70%{opacity:1}}
+#bash{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:hidden}
+#bash g g{animation:boom .48s forwards}
+@keyframes boom{0%{transform:scale(.2)}30%{transform:scale(1.15);opacity:1}70%{transform:scale(1);opacity:1}100%{transform:scale(1.2);opacity:0}}
+.hit{animation:s .35s}@keyframes s{25%{transform:translateX(-10px)}75%{transform:translateX(10px)}}
+@media(prefers-reduced-motion:reduce){.hit{animation:none}}
+#over{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:safe center;text-align:center;gap:10px;padding:16px;overflow:auto}
+#over[hidden]{display:none}
+#over button{flex:none;min-width:200px;background:var(--gold);color:#1d2b3a}
+h1{font-size:30px}
+</style></head><body>
+<div id="app">
+ <div id="map" class="box"><span id="me">🔵きみ</span><span id="rv">🔴ライバル</span><span id="goal">🔺💎</span></div>
+ <div id="field" class="box">
+  <div class="unit" id="hero"><span class="face" id="heroart"></span><div class="bar"><i id="hpbar"></i></div><div id="hp"></div></div>
+  <div id="foes"></div>
+  <svg id="whip" aria-hidden="true"></svg>
+  <svg id="bash" aria-hidden="true"></svg>
+ </div>
+ <div id="msg" aria-live="polite"></div>
+ <div id="cards">
+  <button id="full">⚔️ ぜんりょくこうげき<small>うけて たおす</small></button>
+  <button id="counter">🛡️ ぼうぎょはんげき<small>はんぶんうけて てきをひるませる</small></button>
+  <button id="dodge">👁️ みきり<small>よけて ようすをみる</small></button>
+  <button id="snd" style="flex:none;width:44px" aria-label="おと オン・オフ">🔊</button>
+ </div>
+</div>
+<div id="over"></div>
+<script>
+const $=id=>document.getElementById(id);
+const svg=s=>`<svg viewBox="0 0 100 100" aria-hidden="true">${s}</svg>`;
+const p=(d,f)=>`<path d="${d}" fill="${f}"/>`, c=(x,y,r,f)=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${f}"/>`;
+const dot=(x,y,rx,ry,f)=>`<ellipse cx="${x}" cy="${y}" rx="${rx}" ry="${ry}" fill="${f}" stroke="none"/>`;
+const head=(hair,hat)=>c(47,37,22,hair)+c(54,39,20,'#ffd9b3')+p('M32 30Q50 18 74 28Q68 34 60 30Q52 38 34 36Z',hair)+dot(57,43,3.6,5,'#2b1a10')+dot(69,43,3,5,'#2b1a10')+dot(58.3,41,1.4,1.8,'#fff')+dot(70,41,1.2,1.8,'#fff')+dot(50,50,4,2.5,'#ff9a8a')+p('M59 51Q64 56 69 51Z','#c8392f')+p('M29 28Q30 3 52 3Q74 4 76 28Z',hat)+p('M22 26H84V31H22Z',hat);
+$('heroart').innerHTML=svg(p('M42 76L36 92H32V97H48L52 80Z','#8a5a30')+p('M52 76L58 92V97H74V92H66L62 76Z','#8a5a30')+p('M28 58H40V76H28Z','#7d8a3c')+p('M38 56Q54 52 64 60L66 80H36Z','#e2b866')+head('#7a4524','#f4e3b0')+p('M42 58H64L58 68L52 61Z','#e0483a')+p('M54 66Q66 68 72 64Q78 66 74 71Q64 76 52 72Z','#ffd9b3'));
+const icon=(a,b)=>`<svg viewBox="20 0 68 62" aria-hidden="true">${head(a,b)}</svg>`;
+$('me').innerHTML=icon('#7a4524','#f4e3b0')+'きみ';
+$('rv').innerHTML=icon('#2b2233','#d2463a')+'ライバル';
+const ART={
+cobra:svg(p('M20 96Q10 80 40 80H62Q70 72 56 62Q40 46 50 26L68 30Q62 46 76 60Q94 82 70 96Z','#4f8f4a')+p('M58 6Q26 8 38 34Q46 46 58 48Q78 40 78 22Q74 6 58 6Z','#d9a82e')+p('M22 24L48 14Q64 16 60 30L44 34Z','#4f8f4a')+c(42,23,3,'#c8392f')+p('M26 30L10 40L16 40L12 46L30 32Z','#c8392f')),
+bat:svg(p('M46 48Q20 14 2 30Q14 34 12 50Q24 44 28 60Q36 52 46 62Z','#6d4a8c')+p('M54 48Q80 14 98 30Q86 34 88 50Q76 44 72 60Q64 52 54 62Z','#6d4a8c')+p('M38 30L42 44H58L62 30L68 52Q66 74 50 76Q34 74 32 52Z','#4b3266')+c(43,54,3,'#ffd23f')+c(57,54,3,'#ffd23f')+p('M43 64L47 72L50 65L53 72L57 64Z','#fff')),
+statue:svg(p('M20 96V86H80V96Z','#8d7355')+p('M30 86L34 52H66L70 86Z','#b59a72')+p('M28 14Q50 0 72 14L80 54L62 50H38L20 54Z','#2f5fa8')+p('M36 18H64V40L56 52H44L36 40Z','#e2b33c')+p('M40 28H48M52 28H60M44 42H56','none')+p('M44 52H56L53 66H47Z','#2f5fa8')),
+jackal:svg(p('M36 96L38 68L44 68V96ZM70 96L68 68L76 68L80 96Z','#2d2733')+p('M32 52Q60 44 82 56Q92 60 96 80L82 68L76 74H38Z','#3b3342')+p('M46 52L36 26L32 6L26 24L18 6L18 28L4 44L20 46L34 58Z','#3b3342')+p('M33 47L46 53L40 62Z','#e2b33c')+c(21,35,2.5,'#ffd23f')),
+scorpion:svg(p('M30 82L18 96M44 84L38 96M58 84L62 96M70 82L82 94','none')+p('M62 74Q96 70 90 36Q84 14 60 22L64 34Q76 28 78 42Q80 60 56 62Z','#b4512f')+p('M62 20L46 34L66 34Z','#7c2f1c')+p('M26 72Q50 56 74 74Q60 90 34 86Z','#c8622f')+p('M30 74L14 66Q0 58 8 46L14 58L20 44Q32 56 22 64L36 70Z','#c8622f')+c(34,73,2.5,'#2b1a10')),
+sphinx:svg(p('M30 96V84H56Q54 56 80 56Q96 60 94 96Z','#d8a85a')+p('M94 84Q104 56 86 46','none')+p('M10 96V88H46V96Z','#c5944a')+p('M20 20Q38 6 56 20L62 66L46 58L42 84H30L28 58L12 66Z','#e2b33c')+p('M22 32L18 62M54 32L58 62','none')+p('M26 24H50V46L44 56H32L26 46Z','#efc98a')+c(33,36,2.5,'#2b1a10')+c(44,36,2.5,'#2b1a10')+p('M33 47H44','none')),
+mummy:svg(p('M36 96L40 66H60L68 96H56L50 76L48 96Z','#d9ceb0')+p('M36 34H64L60 68H40Z','#e9e0c4')+p('M40 40L8 44V52L44 52ZM44 56L14 60V68L48 66Z','#e9e0c4')+c(50,21,16,'#e9e0c4')+p('M35 16L65 24V30L35 23Z','#2b1a10')+c(42,21,2.5,'#7cf06a')+p('M38 10L64 14M36 32L62 34M40 46L62 52M40 62L60 58M42 80L48 84','none'))};
+// 各攻撃は [パワー, れんげき] を敵の数だけ並べる
+const B=[
+ {hp:10,foes:['cobra'],atk:[[[4,2]],[[8,3]],[[6,2]]]},
+ {hp:15,foes:['bat'],atk:[[[5,4]],[[6,2]],[[8,4]]]},
+ {hp:20,foes:['statue'],atk:[[[8,6]],[[6,3]],[[7,4]]]},
+ {hp:25,foes:['jackal','scorpion'],atk:[[[6,3],[2,2]],[[9,4],[8,2]],[[7,4],[2,3]]]},
+ {hp:30,foes:['sphinx','mummy'],atk:[[[10,4],[7,2]],[[8,3],[2,2]],[[9,6],[5,4]]]}
+];
+let n,turns,hp,i,stun,busy;
+const cur=()=>B[n].atk[i%B[n].atk.length];
+const dmg=()=>cur().reduce((s,[a,b])=>s+a*b,0);
+function draw(gauge){
+ const b=B[n];
+ $('hp').textContent=`HP ${hp} / ${b.hp}`;
+ $('hpbar').style.width=hp/b.hp*100+'%';
+ $('foes').innerHTML=b.foes.map((f,k)=>`<div class="unit foe">${stun?'<span class="atk">💫ひるみ</span>':`<span class="atk">パワー${cur()[k][0]}×${cur()[k][1]}れんげき</span>`}<span class="face">${ART[f]}</span><div class="bar"><i style="width:${gauge??(stun?50:100)}%"></i></div></div>`).join('');
+ $('counter').disabled=$('dodge').disabled=stun||busy;
+ $('full').disabled=busy;
+ const w=$('map').clientWidth-110;
+ $('me').style.left=4+w*[0,1,3,5,6,8][n]/8+'px';
+ $('rv').style.left=4+w*Math.min(turns*.7,8)/8+'px';
+}
+function start(){hp=B[n].hp;i=0;stun=false;busy=false;$('msg').textContent=`${n+1}せんめ！　どうする？`;draw()}
+function shake(el){el.classList.remove('hit');void el.offsetWidth;el.classList.add('hit')}
+let ac,out,mute=false,beat=0;
+function tone(f,d,type='square',v=.1,wait=0,to){
+ if(!ac)return;const t=ac.currentTime+wait,o=ac.createOscillator(),g=ac.createGain();
+ o.type=type;o.frequency.setValueAtTime(f,t);if(to)o.frequency.exponentialRampToValueAtTime(to,t+d);
+ g.gain.setValueAtTime(v,t);g.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(g).connect(out);o.start(t);o.stop(t+d);
+}
+// Dのヒジャーズ音階で作った自作の曲（0は休み）
+const S=[0,294,311,370,392,440,466,523,587];
+// 長く伸ばす笛の曲 [音, 長さ]
+const M=[[1,6],[2,1],[3,1],[4,6],[0,2],[5,2],[4,1],[3,1],[4,6],[5,1],[6,1],[7,6],[8,1],[7,1],[6,2],[5,6],[4,2],[3,2],[2,1],[3,1],[2,2],[1,8],[0,3]];
+let left=0,note=0;
+function flute(f,d){
+ const t=ac.currentTime,o=ac.createOscillator(),l=ac.createOscillator(),lg=ac.createGain(),lp=ac.createBiquadFilter(),g=ac.createGain();
+ o.type='sawtooth';o.frequency.setValueAtTime(f*.96,t);o.frequency.exponentialRampToValueAtTime(f,t+.12);
+ l.frequency.value=5.5;lg.gain.value=f*.015;l.connect(lg).connect(o.frequency);
+ lp.type='lowpass';lp.frequency.value=1500;lp.Q.value=4;
+ g.gain.setValueAtTime(.001,t);g.gain.linearRampToValueAtTime(.07,t+.1);g.gain.setValueAtTime(.07,t+d*.8);g.gain.linearRampToValueAtTime(.001,t+d+.08);
+ o.connect(lp).connect(g).connect(out);o.start(t);l.start(t);o.stop(t+d+.1);l.stop(t+d+.1);
+}
+function noise(d,from,to,v,wait=0){
+ if(!ac)return;const t=ac.currentTime+wait,b=ac.createBuffer(1,ac.sampleRate*d,ac.sampleRate),a=b.getChannelData(0);
+ for(let j=0;j<a.length;j++)a[j]=Math.random()*2-1;
+ const s=ac.createBufferSource(),q=ac.createBiquadFilter(),g=ac.createGain();s.buffer=b;q.type='bandpass';q.Q.value=1.5;
+ q.frequency.setValueAtTime(from,t);q.frequency.exponentialRampToValueAtTime(to,t+d);
+ g.gain.setValueAtTime(v*.2,t);g.gain.linearRampToValueAtTime(v,t+d*.3);g.gain.exponentialRampToValueAtTime(.001,t+d);
+ s.connect(q).connect(g).connect(out);s.start(t);
+}
+function whip(){
+ const R=e=>e.getBoundingClientRect(),f=R($('field')),h=R($('heroart')),t=R([...$('foes').querySelectorAll('.face')].pop());
+ const x=h.left+h.width/2+h.height*.2-f.left,y=h.top+h.height*.7-f.top,X=t.left+t.width/2-f.left,Y=t.top+t.height/2-f.top,d=X-x;
+ $('whip').innerHTML=`<path pathLength="1" d="M${x} ${y}C${x+d*.2} ${y-h.height*1.3} ${x+d*.65} ${Y+h.height*.7} ${X} ${Y}"/><text x="${X}" y="${Y}">パシ！</text>`;
+ noise(.22,500,3500,.5);noise(.09,3500,1800,1.4,.22);tone(180,.08,'square',.15,.22,60);
+}
+function bash(){
+ const R=e=>e.getBoundingClientRect(),f=R($('field')),h=R($('heroart'));
+ const x=h.left+h.width/2-f.left,y=h.top+h.height/2-f.top,s=h.height/100;
+ $('bash').innerHTML=`<g transform="translate(${x} ${y}) scale(${s})"><g><path d="M0-62L13-24L48-44L30-8L66 2L30 16L44 50L10 28L-4 64L-16 28L-52 44L-32 12L-64-4L-28-14L-42-48L-12-26Z" fill="#ffd23f" stroke="#c8392f" stroke-width="5"/><path d="M-36-30L30 36M-14-42L42 14M-44-6L8 46" stroke="#fff" stroke-width="6" stroke-linecap="round"/><text y="10" text-anchor="middle" font-size="32" fill="#fff" stroke="#7a1c14" stroke-width="7" paint-order="stroke">バシ！</text></g></g>`;
+ shake($('hero'));noise(.14,1400,300,1.6);tone(140,.18,'square',.22,0,45);
+}
+function tick(){
+ if(document.hidden||mute)return;
+ const k=beat++;
+ if(--left<=0){const[n,len]=M[note++%M.length];left=len;if(n)flute(S[n],len*.24)}
+ if(k%8===0)tone(73.4,1.9,'sawtooth',.03);
+ if([0,3,4].includes(k%8))tone(130,.15,'sine',.2,0,50);
+ if([1,6].includes(k%8))tone(900,.05,'square',.02);
+}
+function bgm(){
+ const A=window.AudioContext||window.webkitAudioContext;if(!A)return;
+ if(!ac){ac=new A();out=ac.createGain();out.gain.value=mute?0:1;out.connect(ac.destination);setInterval(tick,240)}
+ ac.resume();
+}
+function se(k){
+ const seq=(a,gap,type,v)=>a.forEach((f,j)=>tone(f,gap*1.8,type,v,j*gap));
+ if(k==='win'){setTimeout(()=>seq([587,740,880,1175],.09,'square',.07),450)}
+ if(k==='guard'){tone(1200,.25,'square',.1);tone(1810,.3,'triangle',.12);tone(200,.15,'sawtooth',.15,0,80)}
+ if(k==='dodge')tone(300,.22,'sine',.2,0,1400);
+ if(k==='lose')seq([392,370,311,147],.2,'sawtooth',.1);
+ if(k==='end')seq([294,370,440,587,440,587,740],.14,'square',.09);
+}
+$('snd').onclick=()=>{mute=!mute;bgm();if(out)out.gain.value=mute?0:1;$('snd').textContent=mute?'🔇':'🔊'};
+function screen(title,text,label,fn){
+ const o=$('over');o.hidden=false;
+ o.innerHTML=`<h1>${title}</h1><p>${text}</p><button>${label}</button>`;
+ o.querySelector('button').onclick=()=>{o.hidden=true;bgm();fn()};
+}
+function lose(){
+ se('lose');
+ hp=0;busy=true;draw();shake($('hero'));$('msg').textContent='うわあ！ たおれた…';
+ setTimeout(()=>screen('たおれてしまった','そのあいだにも ライバルは すすんでいる！','もういちど たたかう',start),900);
+}
+function win(){
+ whip();se('win');
+ busy=true;draw(0);shake($('foes'));$('msg').textContent='やっつけた！';
+ setTimeout(()=>{n++;n<5?start():ending()},1100);
+}
+function ending(){
+ se(turns<=12?'end':'lose');
+ n=5;$('over').hidden=false;
+ const e=turns<=9?['🏆 おたから ひとりじめ！','ライバルより はやく ついた。きんぴかの やまは ぜんぶ きみのもの！']
+  :turns<=12?['🤝 やまわけだ！','ライバルと どうじに とうちゃく。なかよく はんぶんこ。']
+  :['📜 たからばこは からっぽ…','「おさきに！」という てがみが のこされていた。'];
+ screen(e[0],`${e[1]}<br>かかった てかず：${turns}（さいたん 8）`,'もういちど ぼうけん',reset);
+}
+function act(type){
+ if(busy)return;
+ turns++;
+ if(stun){win();return}
+ if(type==='dodge'){se('dodge');i++;$('msg').textContent='ひらり！ てきは つぎの こうげきを かまえた';shake($('hero'));draw();return}
+ const d=type==='full'?dmg():dmg()/2;
+ busy=true;draw();bash();
+ if(d>=hp){lose();return}
+ hp-=d;draw();
+ setTimeout(()=>{
+  if(type==='full'){win();return}
+  busy=false;whip();se('guard');stun=true;$('msg').textContent='はんげき せいこう！ いまだ、とどめを！';draw();shake($('foes'));
+ },500);
+}
+for(const id of ['full','counter','dodge'])$(id).onclick=()=>act(id);
+function reset(){n=0;turns=0;start()}
+reset();
+screen('たからさがしバトル','ピラミッドの おたから 💎 に、ライバルより さきに つけるかな？<br>こうげきを うけても HPが のこるように えらぼう。HPが 0に なると まけ。<br>てかずが すくないほど はやく すすめるよ。<br><small>スマホは よこむきで あそんでね</small>','しゅっぱつ！',()=>draw());
+addEventListener('resize',()=>{if(n<5)draw()});
+</script></body></html>
