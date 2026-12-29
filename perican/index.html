@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ペリカンジャンプ</title>
+<meta name="claude:search" content="かけ算の練習ゲーム。数字カードを2まいか3まい選ぶと、ペリカンが海にバネの跳躍台を置き、ペンギンが跳んで小島をめざす。横向きの2Dで、全5問。">
+<link href="https://fonts.googleapis.com/css2?family=Mochiy+Pop+One&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#0f6f8f;--card:#fff;--ink:#12344d;--accent:#ffd23f;box-sizing:border-box;padding:env(safe-area-inset-top,0) env(safe-area-inset-right,0) env(safe-area-inset-bottom,0) env(safe-area-inset-left,0)}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0a3d52;--card:#eef6f8}}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{background:var(--bg);font-family:"Mochiy Pop One","Hiragino Maru Gothic ProN",sans-serif;display:flex;flex-direction:column;overflow:hidden;color:#fff;touch-action:manipulation}
+header{display:flex;justify-content:space-between;padding:6px 14px;font-size:clamp(13px,4vh,24px)}
+#stage{flex:1;min-height:0;position:relative}
+canvas{position:absolute;inset:0;width:100%;height:100%}
+footer{display:flex;gap:2vw;justify-content:center;padding:8px}
+button{font:inherit;border:0;border-radius:14px;background:var(--card);color:var(--ink);font-size:clamp(20px,8vh,48px);min-width:13vw;padding:.15em .4em;box-shadow:0 5px 0 #0005;cursor:pointer}
+button.on{background:var(--accent);transform:translateY(4px);box-shadow:0 1px 0 #0005}
+button:disabled{opacity:.45;cursor:default}
+button.on:disabled{opacity:1}
+button:focus-visible{outline:4px solid #fff}
+#snd{font-size:clamp(14px,5vh,24px);min-width:0;padding:0 .4em}
+#hint{font-size:clamp(14px,5vh,26px);min-width:0;background:#7ee081}
+#go{background:#ff6b4a;color:#fff;min-width:18vw}
+</style>
+</head>
+<body>
+<header><span id="goal"></span><span><span id="num"></span> <button id="snd" aria-label="音のオン・オフ">🔊</button></span></header>
+<div id="stage"><canvas id="c" aria-label="ゲーム画面"></canvas></div>
+<footer id="bar"></footer>
+<script>
+// 問題は毎回ランダム（答えの組み合わせは必ず1通り）
+const rnd=a=>a[Math.random()*a.length|0],mix=a=>a.map(v=>[Math.random(),v]).sort((x,y)=>x[0]-y[0]).map(v=>v[1]);
+function combos(c,n,i=0,p=1){if(!n)return[p];let r=[];for(let j=i;j<=c.length-n;j++)r=r.concat(combos(c,n-1,j+1,p*c[j]));return r}
+function make(n){
+  const list=[],special=Math.random()*5|0;
+  while(list.length<5){
+    const sp=list.length===special,set=sp?(n===2?[10]:[2,5]):[];
+    while(set.length<n){const v=rnd([2,3,4,5,6,7,8,9]);if(!set.includes(v))set.push(v)}
+    const t=set.reduce((v,x)=>v*x,1),c=[...set];
+    while(c.length<4){const v=rnd(n===2?[2,3,4,5,6,7,8,9,10]:[2,3,4,5,6,7,8,9]);if(!c.includes(v))c.push(v)}
+    if(t>200||list.some(q=>q.t===t)||combos(c,n).filter(v=>v===t).length!==1)continue;
+    list.push({t,c:mix(c)});
+  }
+  return list;
+}
+let N=2,Q=make(2),hint=false,te=0,span=30;
+const cv=document.getElementById('c'),g=cv.getContext('2d'),bar=document.getElementById('bar');
+let qi=0,pick=[],phase='pick',t0=0,cam=0,score=0,W=0,H=0;
+// 音（すべてブラウザ内で合成）
+let ac,out,mute=false,step=0,nextT=0,fired=new Set();
+function audio(){
+  if(!ac){const A=window.AudioContext||window.webkitAudioContext;if(!A)return;ac=new A();out=ac.createGain();out.connect(ac.destination);setInterval(bgm,100)}
+  if(ac.state!=='running')ac.resume();
+}
+function tone(f,d,type='triangle',v=.2,at=0,to){
+  if(!ac)return;const t=at||ac.currentTime,o=ac.createOscillator(),a=ac.createGain();o.type=type;o.frequency.setValueAtTime(f,t);
+  if(to)o.frequency.exponentialRampToValueAtTime(to,t+d);
+  a.gain.setValueAtTime(v,t);a.gain.exponentialRampToValueAtTime(.001,t+d);o.connect(a);a.connect(out);o.start(t);o.stop(t+d)
+}
+// BGM：スチールドラム風カリプソ（16小節ループ）
+const bgm=(()=>{
+  let master,noise,pulse;
+  const hz=n=>440*2**((n-69)/12);
+  function env(node,t,v,d,a=.005){const g=ac.createGain();g.gain.setValueAtTime(.001,t);g.gain.linearRampToValueAtTime(v,t+a);g.gain.exponentialRampToValueAtTime(.001,t+d);node.connect(g);g.connect(master)}
+  function osc(f,t,d,type,v,to){const o=ac.createOscillator();if(typeof type==='string')o.type=type;else o.setPeriodicWave(type);o.frequency.setValueAtTime(f,t);if(to)o.frequency.exponentialRampToValueAtTime(to,t+d);env(o,t,v,d);o.start(t);o.stop(t+d+.05)}
+  function hit(t,d,v,freq){const s=ac.createBufferSource(),f=ac.createBiquadFilter();s.buffer=noise;f.type='bandpass';f.frequency.value=freq;s.connect(f);env(f,t,v,d);s.start(t);s.stop(t+d+.05)}
+  function pan(n,t,v){const f=hz(n);osc(f,t,.42,'sine',v);osc(f*2,t,.22,'sine',v*.5);osc(f*3.01,t,.1,'sine',v*.25);osc(f*1.006,t,.3,'triangle',v*.3)}
+  const ch={C:[48,64,67,72],F:[53,65,69,72],G:[43,62,67,71],A:[45,64,69,72],D:[50,62,65,69]};
+  const prog='CFGCCFGCADGCFCGG';
+  const A1='76 . 79 84 . 83 . 79 81 . 79 . 76 . . .',A2='77 . 81 84 . 81 . 77 79 . 77 . 81 . . .',A3='79 . 83 86 . 83 . 79 86 . 84 . 83 79 . .',A4='84 . 79 76 . 79 . . 72 . . . . . . .';
+  const mel=[A1,A2,A3,A4,A1,A2,A3,'84 . 79 76 . 79 . 84 83 . 86 . 84 . . .','81 . . . 84 . 81 . 88 . . 86 84 . 81 .','77 . . . 81 . 77 . 86 . . 84 81 . 77 .','79 . 81 . 83 . 84 . 86 . 88 . 89 . 86 .','88 . . 84 . . 79 . . . 76 79 84 . . .','81 81 . 81 . 84 . 81 77 . . . . . . .','79 79 . 79 . 84 . 79 76 . . . . . . .','74 . 76 . 77 . 79 . 81 . 83 . 85 . 86 .','. . 79 . . . 83 . 86 . . . . . . .'].map(s=>s.split(' '));
+  function play(i,bar,t){
+    const c=ch[prog[bar]],n=mel[bar][i],part=bar<8?0:bar<12?1:2,brk=bar===15&&i>7;
+    if(n!=='.'){if(part===1)osc(hz(+n),t,.3,pulse,.07);else{pan(+n,t,.13);if(bar>=4&&part===0)pan(+n-(i<8?3:5),t,.05)}}
+    const bass={0:0,3:7,6:12,8:0,11:7,14:10}[i];
+    if(bass!==undefined&&!brk)osc(hz(c[0]+bass-12),t,.24,'triangle',.22);
+    if((i%8===3||i%8===6)&&!brk)c.slice(1).forEach((x,k)=>osc(hz(x),t+k*.012,.12,'triangle',.045));
+    if(i%8===0)osc(130,t,.14,'sine',.35,45);
+    hit(t,.04,i%4===2?.16:.06,7500);
+    if([3,6,11,14].includes(i))osc(i>8?260:330,t,.12,'sine',.14,i>8?200:250);
+    if(brk&&i%2===0)osc(520-i*22,t,.14,'sine',.2,200);
+  }
+  return ()=>{
+    if(ac.state!=='running')return;
+    if(!master){
+      master=ac.createGain();master.gain.value=.55;master.connect(out);
+      noise=ac.createBuffer(1,ac.sampleRate,ac.sampleRate);const d=noise.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+      const re=new Float32Array(16),im=new Float32Array(16);for(let k=1;k<16;k++)re[k]=Math.sin(Math.PI*k*.25)/k;pulse=ac.createPeriodicWave(re,im);
+    }
+    if(nextT<ac.currentTime)nextT=ac.currentTime+.05;
+    while(nextT<ac.currentTime+.3){const i=step%16;play(i,(step>>4)%16,nextT+(i%2?.018:0));step++;nextT+=.128}
+  };
+})();
+const sfx={
+  tap:()=>tone(660,.08,'square',.08),
+  set:n=>tone(200+n*15,.3,'sine',.25,0,500+n*25),
+  jump:i=>tone(220*(1+i*.4),.5,'square',.12,0,880*(1+i*.4)),
+  win:()=>[523,659,784,1047].forEach((f,i)=>tone(f,i<3?.18:.6,'square',.12,ac&&ac.currentTime+i*.13)),
+  splash:()=>{if(!ac)return;const b=ac.createBuffer(1,ac.sampleRate*.8,ac.sampleRate),d=b.getChannelData(0);for(let i=0;i<d.length;i++)d[i]=(Math.random()*2-1)*(1-i/d.length)**2;const n=ac.createBufferSource(),l=ac.createBiquadFilter();n.buffer=b;l.type='lowpass';l.frequency.value=1500;n.connect(l);l.connect(out);n.start()}
+};
+function once(key,fn){if(!fired.has(key)){fired.add(key);fn()}}
+addEventListener('pointerdown',audio);addEventListener('click',audio);
+document.addEventListener('visibilitychange',()=>{if(ac)document.hidden?ac.suspend():ac.resume()});
+snd.onclick=()=>{audio();mute=!mute;if(out)out.gain.value=mute?0:1;snd.textContent=mute?'🔇':'🔊'};
+function head(){goal.textContent='小島まで '+Q[qi].t+'m'}
+function start(){
+  fired=new Set();
+  pick=[];phase='pick';cam=0;hint=false;
+  num.textContent=(qi+1)+' / '+Q.length+'問';
+  cards();
+}
+function btn(text,fn,id){const b=document.createElement('button');b.textContent=text;b.onclick=fn;if(id)b.id=id;bar.appendChild(b);return b}
+function cards(){
+  bar.innerHTML='';head();
+  Q[qi].c.forEach(n=>{const b=btn(n,()=>{audio();sfx.tap();pick=pick.includes(n)?pick.filter(x=>x!==n):pick.length<N?[...pick,n]:pick;cards()});if(pick.includes(n))b.className='on'});
+  btn('ヒント',()=>{audio();sfx.tap();hint=!hint},'hint');
+  btn('とぶ！',()=>{fired=new Set();hint=false;phase='place';t0=performance.now();[...bar.children].forEach(b=>b.disabled=true)},'go').disabled=pick.length<N;
+}
+function finish(){
+  const r=pick.reduce((v,n)=>v*n,1),t=Q[qi].t;phase='end';te=performance.now();bar.innerHTML='';
+  if(r===t){score++;if(qi<Q.length-1)btn('つぎの島へ',()=>{qi++;start()},'go');else btn('さいごの大ジャンプ！',()=>{audio();sfx.jump(2);bar.innerHTML='';fired=new Set();phase='final';t0=performance.now()},'go')}
+  else btn('もう一回',start,'go');
+}
+function result(){phase='done';bar.innerHTML='';goal.textContent='コースクリア！';num.textContent=score+'島 とうちゃく';btn('コースをえらぶ',menu,'go')}
+function menu(){phase='menu';qi=0;score=0;pick=[];cam=0;hint=false;bar.innerHTML='';goal.textContent='ペリカンジャンプ';num.textContent='';
+  [2,3].forEach(n=>btn(n+'まいコース',()=>{N=n;Q=make(n);start()}))}
+// 最後の大ジャンプ（一人称視点）
+function final(now,w,h,s){
+  const u=Math.max(0,(now-t0)/1000),p=Math.min(1,u/3),hy=h*(.42+.3*Math.sin(Math.PI*p));
+  g.fillStyle='#8fd8fa';g.fillRect(0,0,w,h);g.fillStyle='#1793b8';g.fillRect(0,hy,w,h-hy);
+  g.fillStyle='#8fe3f0';for(let i=0;i<30;i++){const d=((i/30+u*.9)%1)**2,x=w/2+((i*137)%200-100)/100*w*(.1+d);g.fillRect(x,hy+d*(h-hy),s*4*d+2,s*.3*d+1)}
+  const z=.3+p**3*3,iy=hy+p**3*h*.2;E(w/2,iy,s*3*z,s*.8*z,'#f6d58e');E(w/2,iy-s*.4*z,s*2*z,s*.5*z,'#5fb95a');g.fillStyle='#8a5a32';g.fillRect(w/2+s*z,iy-s*3*z,s*.3*z,s*2.7*z);E(w/2+s*1.1*z,iy-s*3*z,s*1.4*z,s*.5*z,'#2f9e55');
+  if(u<3){g.strokeStyle='#fff9';g.lineWidth=3;for(let i=0;i<28;i++){const an=i*2.4,d=(u*2+i*.13)%1,R=Math.max(w,h)*(.25+d*.6);g.beginPath();g.moveTo(w/2+Math.cos(an)*R,h/2+Math.sin(an)*R);g.lineTo(w/2+Math.cos(an)*(R+s*3),h/2+Math.sin(an)*(R+s*3));g.stroke()}}
+  const flap=Math.sin(u*14)*s;E(w*.12,h*.95+flap,s*4,s*1.3,'#1d2b45');E(w*.88,h*.95+flap,s*4,s*1.3,'#1d2b45');E(w/2,h+s,s*1.6,s*2,'#ffa62b');
+  if(u>3){once('fin',sfx.win);for(let i=0;i<60;i++){const an=i*2.4,d=(u-3)*s*(5+i%7);E(w*(.25+.25*(i%3))+Math.cos(an)*d,h*.35+Math.sin(an)*d,s*.25,s*.25,['#ff6b4a','#ffd23f','#7ee081','#fff'][i%4])}T('ぜんぶの島を制覇！',w/2,h*.35,s*2.2,'#ffd23f')}
+  if(u>4.5)result();
+}
+function E(x,y,rx,ry,c){g.fillStyle=c;g.beginPath();g.ellipse(x,y,rx,ry,0,0,7);g.fill()}
+function T(s,x,y,size,c='#fff'){g.font=size+'px "Mochiy Pop One",sans-serif';g.textAlign='center';g.lineWidth=size/5;g.strokeStyle='#12344d';g.lineJoin='round';g.strokeText(s,x,y);g.fillStyle=c;g.fillText(s,x,y)}
+function penguin(x,y,s){E(x,y-s,s*.7,s,'#1d2b45');E(x+s*.15,y-s*.8,s*.45,s*.72,'#fff');E(x+s*.25,y-s*1.45,s*.1,s*.13,'#000');E(x+s*.72,y-s*1.22,s*.3,s*.12,'#ffa62b')}
+function pelican(x,y,s,now){E(x,y,s*1.2,s*.7,'#fff');E(x+s,y-s*.6,s*.45,s*.45,'#fff');E(x+s*1.8,y-s*.45,s*.8,s*.2,'#ffa62b');E(x+s*1.1,y-s*.72,s*.08,s*.08,'#000');E(x-s*.2,y-s*.3-Math.sin(now/90)*s*.4,s*.9,s*.28,'#cfe3ee')}
+const bh=(n,s)=>s*(.8+n*.45);
+function board(x,y,s,n,k=1){
+  const hh=bh(n,s)*k,rings=Math.round(3+n*.6);E(x,y+s*.1,s*1.3,s*.3,'#8a5a32');
+  for(let i=0;i<rings;i++){const yy=y-hh*(i+.5)/rings;g.lineWidth=s*.2;g.strokeStyle='#4a6572';g.beginPath();g.ellipse(x,yy,s*.7,s*.2,-.12,0,7);g.stroke();g.lineWidth=s*.07;g.strokeStyle='#fff';g.beginPath();g.ellipse(x,yy-s*.04,s*.7,s*.2,-.12,3.3,6);g.stroke()}
+  g.fillStyle='#ff6b4a';g.fillRect(x-s*1.1,y-hh-s*.25,s*2.2,s*.3);T('×'+n,x,y+s*1.6,s*1.2,'#ffd23f')
+}
+function frame(now){
+  const d=devicePixelRatio||1,w=cv.clientWidth,h=cv.clientHeight;
+  if(w!==W||h!==H){W=w;H=h;cv.width=w*d;cv.height=h*d}
+  g.setTransform(d,0,0,d,0,0);
+  if(phase==='final'){final(now,w,h,Math.max(9,h*.055));requestAnimationFrame(frame);return}
+  const q=Q[Math.min(qi,Q.length-1)],t=q.t,sea=h*.74,s=Math.max(9,h*.055),x0=w*.1;
+  const P=[];pick.reduce((v,n)=>(P.push(v*n),v*n),1);
+  const r=P[P.length-1],e=(now-t0)/1000,end=.9+1.4*(N-1);
+  let px=0,py=0,fx=0,sunk=false,scroll=now/60,landed=false;
+  if(phase==='place'&&e>.2+.7*N){phase='jump';t0=now}
+  const pos=[0,...P];let pm=0;
+  if(phase==='place'){
+    pick.forEach((c,i)=>{if(e>.4+.7*i)once('set'+i,()=>sfx.set(c))});
+    const u=Math.max(0,(e-.4)/.7),i=Math.min(N-1,Math.floor(u));pm=pos[i]+(pos[Math.min(N-1,i+1)]-pos[i])*Math.min(1,u-i);fx=pm;
+    if(e>.4)py=bh(pick[0],s);
+  }
+  const k=phase==='end'?99:phase==='jump'?Math.max(0,(now-t0)/1000):-1;
+  if(k>=0){
+    if(k<end){
+      const i=k<.9?0:1+Math.floor((k-.9)/1.4),p=i?((k-.9)%1.4)/1.4:k/.9,from=i?P[i-1]:0;
+      px=from+(P[i]-from)*p;const h0=bh(pick[i],s),h1=i<N-1?bh(pick[i+1],s):0;py=h0+(h1-h0)*p+Math.sin(Math.PI*p)*h*(i?.28:.2);
+      once('jump'+i,()=>sfx.jump(i));fx=px;scroll+=k*700;
+    }else{px=r;fx=r;landed=true;once('land',()=>r===t?sfx.win():sfx.splash());sunk=r!==t;scroll+=end*700;if(phase==='jump'&&k>end+1)finish()}
+  }
+  // カメラは距離に合わせて引く
+  const u=phase==='end'&&r!==t?Math.max(0,(now-te)/1000):0,v=Math.max(0,Math.min(1,(u-1)/1.8));
+  if(u>1)fx=r*(1-v);
+  cam+=(Math.max(0,fx-15)-cam)*.2;
+  span+=((hint?Math.max(30,t*1.15):30)-span)*.15;
+  const X=m=>x0+(m-cam)*(w*.85)/span;
+  const sky=g.createLinearGradient(0,0,0,sea);sky.addColorStop(0,'#4fc3f7');sky.addColorStop(1,'#d6f4ff');g.fillStyle=sky;g.fillRect(0,0,w,h);
+  for(let i=0;i<4;i++){const cx=w+80-((scroll*.6+i*w/3.2)%(w+160));E(cx,h*(.12+.09*(i%3)),s*2.4,s*.7,'#fff')}
+  g.fillStyle='#1793b8';g.fillRect(0,sea,w,h-sea);
+  g.fillStyle='#8fe3f0';for(let i=0;i<14;i++){const fast=phase==='jump'?s*3:s;g.fillRect(w-((scroll*2+i*97)%(w+80)),sea+8+(i*37)%(h-sea),fast,3)}
+  const ix=X(t);E(ix,sea+s*.2,s*2.4,s*.9,'#f6d58e');E(ix,sea-s*.3,s*1.5,s*.5,'#5fb95a');
+  g.fillStyle='#8a5a32';g.fillRect(ix+s,sea-s*3,s*.3,s*2.8);E(ix+s*1.1,sea-s*3,s*1.4,s*.5,'#2f9e55');
+  T(t+'m',ix,sea+s*2.6,s*1.4);
+  if(ix>w)T('小島 '+t+'m ▶',w-s*5,sea-s*1.5,s*1.1,'#ffd23f');
+  if(!hint)for(let m=10;m<=400;m+=10)if(m!==t){E(X(m),sea,s*.3,s*.3,'#ff6b4a');T(m,X(m),sea+s*1.2,s*.7)}
+  if(hint&&phase==='pick'){const c=pick.slice(0,N-1),p=c.reduce((v,n)=>v*n,1);
+    if(c.length){for(let i=1;i<=10;i++){E(X(p*i),sea,s*.4,s*.4,'#ffd23f');T(p*i,X(p*i),sea-s*(i%2?1:2.2),s*.8)}}
+    else T('カードを1まい選ぶと、浮きが出るよ',w/2,h*.6,s,'#ffd23f')}
+  E(X(0),sea+s*.2,s*1.4,s*.4,'#8a5a32');
+  if(phase==='place'||phase==='jump'||phase==='end'){
+    const n=phase==='place'?e:99;
+    pick.forEach((c,i)=>{if(n<=.4+.7*i)return;
+      const u=phase==='place'?n-.4-.7*i:k-(i?.9+1.4*(i-1):0);
+      board(X(pos[i]),sea,s,c,u>=0&&u<.6?1+.35*Math.sin(u*22)*(1-u/.6):1)});
+    if(phase==='place')pelican(X(pm),sea-bh(10,s)-s*1.5,s,now);
+  }
+  if(!sunk)penguin(X(px),sea-py-(landed?s*.3:s*.2),s);
+  if(k>=0){
+    for(let i=0;i<N-1;i++)if(k>=.9+1.4*i)T(P[i]+'m',X(P[i]),sea-bh(pick[i+1],s)-s*3.5,s*1.3);
+    T(Math.round(px)+'m',Math.min(X(px),w-s*4),Math.max(sea-py-s*4.5,s*2.5),s*(landed?2:1.6),'#ffd23f');
+  }
+  if(landed){
+    const u=k-end;
+    if(u<1)for(let i=0;i<24;i++){const an=Math.PI*(1+i/23),v=s*9*(.5+(i%3)/3);E(X(r)+Math.cos(an)*v*u,sea+Math.sin(an)*v*u+s*12*u*u,s*.25,s*.25,sunk?'#fff':['#ff6b4a','#ffd23f','#7ee081'][i%3])}
+    if(sunk){
+      const wx=X(r),q=Math.min(1,u);
+      if(u<1){penguin(wx,sea+s*1.3,s*.8);pelican(wx+(1-q)*w*.3,h*.1+(sea-s*2-h*.1)*q,s,now)}
+      else{const bx=X(r*(1-v)),by=sea-s*4-Math.sin(Math.PI*v)*h*.1;pelican(bx,by,s,now);penguin(bx+s*.5,by+s*2.6,s*.8)}T(r<t?'バシャーン！ 手前に落ちた':'バシャーン！ 飛びすぎた',w/2,h*.22,s*1.7);}
+    else{T('ぴったり着地！',w/2,h*.22,s*2.2,'#ffd23f');}
+  }
+  if(phase==='pick'){pelican(w*.55+Math.sin(now/700)*w*.05,h*.2,s,now);T('カードを'+N+'まい選んでね',w/2,h*.45,s*1.2)}
+  if(phase==='done')T('ぜんぶの島を制覇！',w/2,h*.35,s*2.2,'#ffd23f');
+  if(phase==='menu')T('コースをえらんでね',w/2,h*.35,s*1.8,'#ffd23f');
+  requestAnimationFrame(frame);
+}
+menu();requestAnimationFrame(frame);
+</script>
+</body>
+</html>
